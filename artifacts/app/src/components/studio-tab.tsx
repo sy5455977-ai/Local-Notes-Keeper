@@ -31,87 +31,129 @@ async function generateAI<T>(url: string): Promise<T> {
   return r.json() as Promise<T>;
 }
 
-// ── Mind Map ────────────────────────────────────────────────────────────────
+// ── Mind Map (matches reference screenshot exactly) ──────────────────────────
 
 function truncate(s: string, n: number) {
   return s.length > n ? s.slice(0, n - 1) + "…" : s;
 }
 
+// Step/elbow path: right edge of parent → midpoint → left edge of child
+function stepPath(x1: number, y1: number, x2: number, y2: number): string {
+  const midX = (x1 + x2) / 2;
+  return `M${x1},${y1} H${midX} V${y2} H${x2}`;
+}
+
+// Node rect + text (clips long text)
+function MapNode({
+  x, y, w, h, fill, stroke, textColor, label, bold,
+}: {
+  x: number; y: number; w: number; h: number;
+  fill: string; stroke: string; textColor: string;
+  label: string; bold?: boolean;
+}) {
+  return (
+    <g>
+      <rect x={x} y={y - h / 2} width={w} height={h} rx={5}
+        fill={fill} stroke={stroke} strokeWidth={1.2} />
+      <text
+        x={x + w / 2} y={y + 4}
+        textAnchor="middle" dominantBaseline="auto"
+        fill={textColor} fontSize={9.5} fontWeight={bold ? "700" : "500"}
+        fontFamily="system-ui, sans-serif"
+      >
+        {truncate(label, 18)}
+      </text>
+    </g>
+  );
+}
+
 function MindMapSVG({ data }: { data: MindMapData }) {
-  const NW = 120, NH = 30, ROW = 38, GAP = 12;
-  const C1X = 8, C2X = C1X + NW + 55, C3X = C2X + NW + 55;
-  const TW = C3X + NW + 10;
+  // Layout constants (matching screenshot proportions)
+  const RW = 110, RH = 28;   // Root node width/height
+  const BW = 130, BH = 26;   // Branch node
+  const SW = 120, SH = 24;   // Subtopic node
+  const ROW_H = 32;          // Height per subtopic row
+  const MIN_BH = 36;         // Min height per branch slot
+  const BRANCH_GAP = 10;     // Gap between branches
+  const COL1_X = 6;
+  const COL2_X = COL1_X + RW + 50;
+  const COL3_X = COL2_X + BW + 46;
+  const TOTAL_W = COL3_X + SW + 8;
 
-  // Heights per branch
-  const bh = data.branches.map(b => Math.max(b.subtopics.length * ROW, NH + GAP));
-  const totalH = Math.max(bh.reduce((s, h) => s + h + GAP, 0) + 30, 200);
+  // Compute height each branch needs
+  const branchH = data.branches.map(b =>
+    Math.max(b.subtopics.length * ROW_H, MIN_BH)
+  );
+  const totalH = Math.max(
+    branchH.reduce((s, h) => s + h + BRANCH_GAP, 0) + BRANCH_GAP * 2,
+    180
+  );
 
-  // Branch center Y positions
-  let cy = 20;
-  const branchCY: number[] = data.branches.map(h => {
-    const c = cy + h / 2;
-    cy += h + GAP;
-    return c;
+  // Branch center Y (distribute evenly starting from small top padding)
+  const PAD_TOP = BRANCH_GAP;
+  let runY = PAD_TOP;
+  const bCY = branchH.map(h => {
+    const cy = runY + h / 2;
+    runY += h + BRANCH_GAP;
+    return cy;
   });
   const rootCY = totalH / 2;
 
-  const curve = (x1: number, y1: number, x2: number, y2: number) => {
-    const mx = (x1 + x2) / 2;
-    return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
-  };
+  // Colors from screenshot
+  const BG_ROOT  = "#1c2a3a";
+  const BG_BRANCH = "#1a2535";
+  const BG_SUB   = "#162030";
+  const STR_ROOT  = "#3a6080";
+  const STR_SUB   = "#253545";
+  const LINE_CLR  = "#2d4a60";
 
   return (
-    <div className="overflow-x-auto overflow-y-auto w-full">
+    <div className="overflow-x-auto w-full" style={{ WebkitOverflowScrolling: "touch" }}>
       <svg
-        width={TW}
-        height={totalH}
+        width={TOTAL_W} height={totalH}
         xmlns="http://www.w3.org/2000/svg"
-        style={{ display: "block", minWidth: TW }}
+        style={{ display: "block", minWidth: TOTAL_W }}
       >
         {/* Root node */}
-        <rect x={C1X} y={rootCY - NH / 2} width={NW} height={NH} rx={7}
-          fill="#1a2535" stroke="#3d6080" strokeWidth={1.5} />
-        <text x={C1X + NW / 2} y={rootCY + 5} textAnchor="middle"
-          fill="#e2e8f0" fontSize={10} fontWeight="700">
-          {truncate(data.center, 16)}
-        </text>
+        <MapNode x={COL1_X} y={rootCY} w={RW} h={RH}
+          fill={BG_ROOT} stroke={STR_ROOT}
+          textColor="#c8daea" label={data.center} bold />
 
         {data.branches.map((branch, bi) => {
-          const bcy = branchCY[bi];
+          const bcy = bCY[bi];
           const nSubs = branch.subtopics.length;
-          const spacing = nSubs > 1 ? bh[bi] / nSubs : 0;
-          const firstY = nSubs > 1
-            ? bcy - ((nSubs - 1) * spacing) / 2
-            : bcy;
-          const subYs = branch.subtopics.map((_, i) => firstY + i * spacing);
+          const slotH = nSubs > 0 ? branchH[bi] / nSubs : branchH[bi];
+          const subYs = Array.from({ length: nSubs }, (_, i) => {
+            const topOfBranch = bcy - branchH[bi] / 2;
+            return topOfBranch + slotH * i + slotH / 2;
+          });
+
+          // Branch color (use provided or fall back to line color)
+          const bColor = branch.color || "#3a6a90";
 
           return (
             <g key={bi}>
-              {/* Root → Branch */}
-              <path d={curve(C1X + NW, rootCY, C2X, bcy)}
-                stroke={branch.color} strokeWidth={1.5} fill="none" opacity={0.75} />
+              {/* Root → Branch connector */}
+              <path
+                d={stepPath(COL1_X + RW, rootCY, COL2_X, bcy)}
+                stroke={LINE_CLR} strokeWidth={1} fill="none"
+              />
 
               {/* Branch node */}
-              <rect x={C2X} y={bcy - NH / 2} width={NW} height={NH} rx={7}
-                fill="#121e2e" stroke={branch.color} strokeWidth={1.5} />
-              <text x={C2X + NW / 2} y={bcy + 5} textAnchor="middle"
-                fill={branch.color} fontSize={10} fontWeight="700">
-                {truncate(branch.topic, 16)}
-              </text>
+              <MapNode x={COL2_X} y={bcy} w={BW} h={BH}
+                fill={BG_BRANCH} stroke={bColor}
+                textColor={bColor} label={branch.topic} bold />
 
-              {branch.subtopics.map((sub, si) => (
+              {/* Branch → Subtopics */}
+              {subYs.map((sy, si) => (
                 <g key={si}>
-                  {/* Branch → Subtopic */}
-                  <path d={curve(C2X + NW, bcy, C3X, subYs[si])}
-                    stroke="#3a5070" strokeWidth={1} fill="none" opacity={0.6} />
-
-                  {/* Subtopic node */}
-                  <rect x={C3X} y={subYs[si] - NH / 2} width={NW} height={NH} rx={7}
-                    fill="#0e1a28" stroke="#2d4a65" strokeWidth={1} />
-                  <text x={C3X + NW / 2} y={subYs[si] + 5} textAnchor="middle"
-                    fill="#94a3b8" fontSize={9}>
-                    {truncate(sub, 17)}
-                  </text>
+                  <path
+                    d={stepPath(COL2_X + BW, bcy, COL3_X, sy)}
+                    stroke={LINE_CLR} strokeWidth={1} fill="none"
+                  />
+                  <MapNode x={COL3_X} y={sy} w={SW} h={SH}
+                    fill={BG_SUB} stroke={STR_SUB}
+                    textColor="#8aabb8" label={branch.subtopics[si]} />
                 </g>
               ))}
             </g>
@@ -136,12 +178,10 @@ function Quiz({ data }: { data: QuizData }) {
     setSel(idx);
     if (idx === q.answer) setScore(s => s + 1);
   };
-
   const next = () => {
     if (cur < data.questions.length - 1) { setCur(c => c + 1); setSel(null); }
     else setDone(true);
   };
-
   const reset = () => { setCur(0); setSel(null); setScore(0); setDone(false); };
 
   if (done) {
@@ -150,13 +190,9 @@ function Quiz({ data }: { data: QuizData }) {
       <div className="flex flex-col items-center justify-center p-8 text-center min-h-[300px]">
         <div className="text-5xl mb-4">{pct >= 70 ? "🎉" : pct >= 40 ? "🤔" : "📚"}</div>
         <h3 className="font-serif text-2xl font-semibold mb-1">Quiz Complete!</h3>
-        <p className="text-muted-foreground mb-1">
-          Score: <span className="text-primary font-bold">{score}/{data.questions.length}</span>
-        </p>
+        <p className="text-muted-foreground mb-1">Score: <span className="text-primary font-bold">{score}/{data.questions.length}</span></p>
         <p className="text-4xl font-bold text-primary mb-6">{pct}%</p>
-        <Button onClick={reset} className="rounded-full">
-          <RotateCcw size={14} className="mr-2" /> Try Again
-        </Button>
+        <Button onClick={reset} className="rounded-full"><RotateCcw size={14} className="mr-2" /> Try Again</Button>
       </div>
     );
   }
@@ -210,7 +246,6 @@ function Flashcards({ data }: { data: FlashCardData }) {
   const [cur, setCur] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const card = data.cards[cur];
-
   return (
     <div className="p-4 pb-20">
       <div className="flex justify-between text-xs mb-3">
@@ -218,12 +253,15 @@ function Flashcards({ data }: { data: FlashCardData }) {
         <span className="text-muted-foreground">Tap to flip</span>
       </div>
       <div onClick={() => setFlipped(f => !f)} className="cursor-pointer mb-5" style={{ perspective: "1000px", height: "210px" }}>
-        <div className="relative w-full h-full transition-transform duration-500" style={{ transformStyle: "preserve-3d", transform: flipped ? "rotateY(180deg)" : "rotateY(0)" }}>
-          <div className="absolute inset-0 bg-card border border-card-border rounded-2xl flex flex-col items-center justify-center p-5 text-center" style={{ backfaceVisibility: "hidden" }}>
+        <div className="relative w-full h-full transition-transform duration-500"
+          style={{ transformStyle: "preserve-3d", transform: flipped ? "rotateY(180deg)" : "rotateY(0)" }}>
+          <div className="absolute inset-0 bg-card border border-card-border rounded-2xl flex flex-col items-center justify-center p-5 text-center"
+            style={{ backfaceVisibility: "hidden" }}>
             <p className="text-[10px] font-bold text-primary uppercase tracking-wider mb-3">Question</p>
             <p className="font-serif text-base font-medium leading-snug">{card.front}</p>
           </div>
-          <div className="absolute inset-0 bg-primary/10 border border-primary/30 rounded-2xl flex flex-col items-center justify-center p-5 text-center" style={{ backfaceVisibility: "hidden", transform: "rotateY(180deg)" }}>
+          <div className="absolute inset-0 bg-primary/10 border border-primary/30 rounded-2xl flex flex-col items-center justify-center p-5 text-center"
+            style={{ backfaceVisibility: "hidden", transform: "rotateY(180deg)" }}>
             <p className="text-[10px] font-bold text-primary uppercase tracking-wider mb-3">Answer</p>
             <p className="text-sm leading-relaxed text-foreground">{card.back}</p>
           </div>
@@ -320,7 +358,9 @@ export default function StudioTab({ notebookId }: { notebookId: number }) {
         {mode === "summary" && (
           (summaryLoading || summaryFetching) ? (
             <div className="p-6 space-y-4">
-              <Skeleton className="h-5 w-28" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-4/5" />
+              <Skeleton className="h-5 w-28" />
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-4/5" />
               <div className="flex gap-2 mt-6">{[1,2,3].map(i => <Skeleton key={i} className="h-7 w-18 rounded-full" />)}</div>
             </div>
           ) : !summary ? (
@@ -367,8 +407,10 @@ export default function StudioTab({ notebookId }: { notebookId: number }) {
         {/* Mind Map */}
         {mode === "mindmap" && (
           !mindMap ? <GenPrompt label="Mind Map" /> : (
-            <div className="p-4 pb-20">
-              <MindMapSVG data={mindMap} />
+            <div className="p-3 pb-20">
+              <div className="rounded-xl overflow-hidden" style={{ background: "#0d1720" }}>
+                <MindMapSVG data={mindMap} />
+              </div>
               <div className="flex justify-center mt-5">
                 <Button variant="outline" onClick={() => setMindMap(null)} className="rounded-full">
                   <RotateCcw size={13} className="mr-2" /> Regenerate

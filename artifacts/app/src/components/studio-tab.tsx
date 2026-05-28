@@ -6,17 +6,8 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import {
-  Sparkles,
-  Loader2,
-  BookOpen,
-  Network,
-  HelpCircle,
-  Layers,
-  ChevronLeft,
-  ChevronRight,
-  RotateCcw,
-  CheckCircle,
-  XCircle,
+  Sparkles, Loader2, BookOpen, Network, HelpCircle, Layers,
+  ChevronLeft, ChevronRight, RotateCcw, CheckCircle, XCircle,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { format } from "date-fns";
@@ -25,21 +16,11 @@ const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 
 type StudioMode = "summary" | "mindmap" | "quiz" | "flashcards";
 
-interface MindMapData {
-  center: string;
-  branches: { topic: string; color: string; subtopics: string[] }[];
-}
-interface QuizData {
-  questions: {
-    question: string;
-    options: string[];
-    answer: number;
-    explanation: string;
-  }[];
-}
-interface FlashCardData {
-  cards: { front: string; back: string }[];
-}
+interface MindMapBranch { topic: string; color: string; subtopics: string[] }
+interface MindMapData { center: string; branches: MindMapBranch[] }
+interface QuizQuestion { question: string; options: string[]; answer: number; explanation: string }
+interface QuizData { questions: QuizQuestion[] }
+interface FlashCardData { cards: { front: string; back: string }[] }
 
 async function generateAI<T>(url: string): Promise<T> {
   const r = await fetch(url, { method: "POST", credentials: "include" });
@@ -50,89 +31,131 @@ async function generateAI<T>(url: string): Promise<T> {
   return r.json() as Promise<T>;
 }
 
-function MindMap({ data }: { data: MindMapData }) {
+// ── Mind Map ────────────────────────────────────────────────────────────────
+
+function truncate(s: string, n: number) {
+  return s.length > n ? s.slice(0, n - 1) + "…" : s;
+}
+
+function MindMapSVG({ data }: { data: MindMapData }) {
+  const NW = 120, NH = 30, ROW = 38, GAP = 12;
+  const C1X = 8, C2X = C1X + NW + 55, C3X = C2X + NW + 55;
+  const TW = C3X + NW + 10;
+
+  // Heights per branch
+  const bh = data.branches.map(b => Math.max(b.subtopics.length * ROW, NH + GAP));
+  const totalH = Math.max(bh.reduce((s, h) => s + h + GAP, 0) + 30, 200);
+
+  // Branch center Y positions
+  let cy = 20;
+  const branchCY: number[] = data.branches.map(h => {
+    const c = cy + h / 2;
+    cy += h + GAP;
+    return c;
+  });
+  const rootCY = totalH / 2;
+
+  const curve = (x1: number, y1: number, x2: number, y2: number) => {
+    const mx = (x1 + x2) / 2;
+    return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+  };
+
   return (
-    <div className="p-4 pb-20 space-y-5">
-      <div className="flex items-center justify-center">
-        <div className="bg-primary text-primary-foreground rounded-2xl px-6 py-3 font-serif font-semibold text-lg shadow-lg text-center">
-          {data.center}
-        </div>
-      </div>
-      <div className="space-y-4">
-        {data.branches.map((branch, i) => (
-          <div
-            key={i}
-            className="rounded-xl border-l-4 pl-4 pr-3 py-3 bg-card border-card-border"
-            style={{ borderLeftColor: branch.color }}
-          >
-            <p
-              className="font-semibold text-sm mb-2"
-              style={{ color: branch.color }}
-            >
-              {branch.topic}
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {branch.subtopics.map((sub, j) => (
-                <span
-                  key={j}
-                  className="text-xs px-2.5 py-1 rounded-full border text-foreground/80"
-                  style={{ borderColor: branch.color + "55", backgroundColor: branch.color + "15" }}
-                >
-                  {sub}
-                </span>
+    <div className="overflow-x-auto overflow-y-auto w-full">
+      <svg
+        width={TW}
+        height={totalH}
+        xmlns="http://www.w3.org/2000/svg"
+        style={{ display: "block", minWidth: TW }}
+      >
+        {/* Root node */}
+        <rect x={C1X} y={rootCY - NH / 2} width={NW} height={NH} rx={7}
+          fill="#1a2535" stroke="#3d6080" strokeWidth={1.5} />
+        <text x={C1X + NW / 2} y={rootCY + 5} textAnchor="middle"
+          fill="#e2e8f0" fontSize={10} fontWeight="700">
+          {truncate(data.center, 16)}
+        </text>
+
+        {data.branches.map((branch, bi) => {
+          const bcy = branchCY[bi];
+          const nSubs = branch.subtopics.length;
+          const spacing = nSubs > 1 ? bh[bi] / nSubs : 0;
+          const firstY = nSubs > 1
+            ? bcy - ((nSubs - 1) * spacing) / 2
+            : bcy;
+          const subYs = branch.subtopics.map((_, i) => firstY + i * spacing);
+
+          return (
+            <g key={bi}>
+              {/* Root → Branch */}
+              <path d={curve(C1X + NW, rootCY, C2X, bcy)}
+                stroke={branch.color} strokeWidth={1.5} fill="none" opacity={0.75} />
+
+              {/* Branch node */}
+              <rect x={C2X} y={bcy - NH / 2} width={NW} height={NH} rx={7}
+                fill="#121e2e" stroke={branch.color} strokeWidth={1.5} />
+              <text x={C2X + NW / 2} y={bcy + 5} textAnchor="middle"
+                fill={branch.color} fontSize={10} fontWeight="700">
+                {truncate(branch.topic, 16)}
+              </text>
+
+              {branch.subtopics.map((sub, si) => (
+                <g key={si}>
+                  {/* Branch → Subtopic */}
+                  <path d={curve(C2X + NW, bcy, C3X, subYs[si])}
+                    stroke="#3a5070" strokeWidth={1} fill="none" opacity={0.6} />
+
+                  {/* Subtopic node */}
+                  <rect x={C3X} y={subYs[si] - NH / 2} width={NW} height={NH} rx={7}
+                    fill="#0e1a28" stroke="#2d4a65" strokeWidth={1} />
+                  <text x={C3X + NW / 2} y={subYs[si] + 5} textAnchor="middle"
+                    fill="#94a3b8" fontSize={9}>
+                    {truncate(sub, 17)}
+                  </text>
+                </g>
               ))}
-            </div>
-          </div>
-        ))}
-      </div>
+            </g>
+          );
+        })}
+      </svg>
     </div>
   );
 }
 
+// ── Quiz ────────────────────────────────────────────────────────────────────
+
 function Quiz({ data }: { data: QuizData }) {
-  const [current, setCurrent] = useState(0);
-  const [selected, setSelected] = useState<number | null>(null);
+  const [cur, setCur] = useState(0);
+  const [sel, setSel] = useState<number | null>(null);
   const [score, setScore] = useState(0);
-  const [finished, setFinished] = useState(false);
-  const q = data.questions[current];
+  const [done, setDone] = useState(false);
+  const q = data.questions[cur];
 
-  const handleSelect = (idx: number) => {
-    if (selected !== null) return;
-    setSelected(idx);
-    if (idx === q.answer) setScore((s) => s + 1);
+  const pick = (idx: number) => {
+    if (sel !== null) return;
+    setSel(idx);
+    if (idx === q.answer) setScore(s => s + 1);
   };
 
-  const handleNext = () => {
-    if (current < data.questions.length - 1) {
-      setCurrent((c) => c + 1);
-      setSelected(null);
-    } else {
-      setFinished(true);
-    }
+  const next = () => {
+    if (cur < data.questions.length - 1) { setCur(c => c + 1); setSel(null); }
+    else setDone(true);
   };
 
-  const reset = () => {
-    setCurrent(0);
-    setSelected(null);
-    setScore(0);
-    setFinished(false);
-  };
+  const reset = () => { setCur(0); setSel(null); setScore(0); setDone(false); };
 
-  if (finished) {
+  if (done) {
     const pct = Math.round((score / data.questions.length) * 100);
     return (
-      <div className="flex flex-col items-center justify-center p-8 text-center h-full min-h-[300px]">
+      <div className="flex flex-col items-center justify-center p-8 text-center min-h-[300px]">
         <div className="text-5xl mb-4">{pct >= 70 ? "🎉" : pct >= 40 ? "🤔" : "📚"}</div>
-        <h3 className="font-serif text-2xl font-semibold mb-2">Quiz Complete!</h3>
+        <h3 className="font-serif text-2xl font-semibold mb-1">Quiz Complete!</h3>
         <p className="text-muted-foreground mb-1">
-          You scored{" "}
-          <span className="text-primary font-bold">
-            {score} / {data.questions.length}
-          </span>
+          Score: <span className="text-primary font-bold">{score}/{data.questions.length}</span>
         </p>
         <p className="text-4xl font-bold text-primary mb-6">{pct}%</p>
         <Button onClick={reset} className="rounded-full">
-          <RotateCcw size={15} className="mr-2" /> Try Again
+          <RotateCcw size={14} className="mr-2" /> Try Again
         </Button>
       </div>
     );
@@ -140,157 +163,95 @@ function Quiz({ data }: { data: QuizData }) {
 
   return (
     <div className="p-4 pb-20">
-      <div className="flex items-center justify-between mb-4">
-        <span className="text-xs text-muted-foreground font-medium">
-          Question {current + 1} / {data.questions.length}
-        </span>
-        <span className="text-xs text-primary font-semibold">Score: {score}</span>
+      <div className="flex justify-between mb-2 text-xs">
+        <span className="text-muted-foreground">Q {cur + 1}/{data.questions.length}</span>
+        <span className="text-primary font-semibold">Score: {score}</span>
       </div>
-      <div className="w-full bg-muted rounded-full h-1.5 mb-5">
-        <div
-          className="bg-primary h-1.5 rounded-full transition-all"
-          style={{ width: `${((current) / data.questions.length) * 100}%` }}
-        />
+      <div className="w-full bg-muted rounded-full h-1.5 mb-4">
+        <div className="bg-primary h-1.5 rounded-full transition-all" style={{ width: `${(cur / data.questions.length) * 100}%` }} />
       </div>
-      <div className="bg-card border border-card-border rounded-2xl p-5 mb-5">
-        <p className="font-medium text-foreground leading-relaxed">{q.question}</p>
+      <div className="bg-card border border-card-border rounded-2xl p-4 mb-4">
+        <p className="font-medium text-foreground leading-relaxed text-sm">{q.question}</p>
       </div>
-      <div className="space-y-2.5 mb-5">
+      <div className="space-y-2.5 mb-4">
         {q.options.map((opt, idx) => {
-          let cls = "border-border bg-card text-foreground hover:border-primary/50";
-          if (selected !== null) {
-            if (idx === q.answer) cls = "border-green-500 bg-green-500/10 text-green-400";
-            else if (idx === selected && idx !== q.answer)
-              cls = "border-red-500 bg-red-500/10 text-red-400";
+          let cls = "border-border bg-card hover:border-primary/50";
+          if (sel !== null) {
+            if (idx === q.answer) cls = "border-green-500 bg-green-500/10";
+            else if (idx === sel) cls = "border-red-500 bg-red-500/10";
           }
           return (
-            <button
-              key={idx}
-              onClick={() => handleSelect(idx)}
-              className={`w-full text-left p-4 rounded-xl border text-sm font-medium transition-all ${cls}`}
-            >
-              <span className="text-xs font-bold mr-2 opacity-60">
-                {String.fromCharCode(65 + idx)}.
-              </span>
+            <button key={idx} onClick={() => pick(idx)}
+              className={`w-full text-left p-3.5 rounded-xl border text-sm font-medium transition-all ${cls}`}>
+              <span className="text-xs font-bold mr-2 opacity-50">{String.fromCharCode(65 + idx)}.</span>
               {opt}
             </button>
           );
         })}
       </div>
-      {selected !== null && (
-        <div className="mb-4 bg-muted rounded-xl p-4 flex gap-2">
-          {selected === q.answer ? (
-            <CheckCircle size={16} className="text-green-400 shrink-0 mt-0.5" />
-          ) : (
-            <XCircle size={16} className="text-red-400 shrink-0 mt-0.5" />
-          )}
-          <p className="text-sm text-muted-foreground">{q.explanation}</p>
+      {sel !== null && (
+        <div className="mb-4 bg-muted rounded-xl p-3 flex gap-2">
+          {sel === q.answer
+            ? <CheckCircle size={15} className="text-green-400 shrink-0 mt-0.5" />
+            : <XCircle size={15} className="text-red-400 shrink-0 mt-0.5" />}
+          <p className="text-xs text-muted-foreground">{q.explanation}</p>
         </div>
       )}
-      <Button
-        onClick={handleNext}
-        disabled={selected === null}
-        className="w-full h-12 rounded-xl"
-      >
-        {current < data.questions.length - 1 ? "Next Question" : "See Results"}
-        <ChevronRight size={16} className="ml-1" />
+      <Button onClick={next} disabled={sel === null} className="w-full h-11 rounded-xl">
+        {cur < data.questions.length - 1 ? "Next" : "Results"} <ChevronRight size={15} className="ml-1" />
       </Button>
     </div>
   );
 }
 
+// ── Flashcards ──────────────────────────────────────────────────────────────
+
 function Flashcards({ data }: { data: FlashCardData }) {
-  const [current, setCurrent] = useState(0);
+  const [cur, setCur] = useState(0);
   const [flipped, setFlipped] = useState(false);
-  const card = data.cards[current];
+  const card = data.cards[cur];
 
   return (
     <div className="p-4 pb-20">
-      <div className="flex items-center justify-between mb-4">
-        <span className="text-xs text-muted-foreground">
-          {current + 1} / {data.cards.length}
-        </span>
-        <span className="text-xs text-muted-foreground">Tap card to flip</span>
+      <div className="flex justify-between text-xs mb-3">
+        <span className="text-muted-foreground">{cur + 1}/{data.cards.length}</span>
+        <span className="text-muted-foreground">Tap to flip</span>
       </div>
-      <div
-        className="relative w-full cursor-pointer select-none mb-6"
-        style={{ perspective: "1000px", height: "220px" }}
-        onClick={() => setFlipped((f) => !f)}
-      >
-        <div
-          className="absolute inset-0 transition-transform duration-500"
-          style={{
-            transformStyle: "preserve-3d",
-            transform: flipped ? "rotateY(180deg)" : "rotateY(0deg)",
-          }}
-        >
-          <div
-            className="absolute inset-0 bg-card border border-card-border rounded-2xl flex flex-col items-center justify-center p-6 text-center"
-            style={{ backfaceVisibility: "hidden" }}
-          >
-            <div className="text-xs font-semibold text-primary uppercase tracking-wider mb-4">
-              Question
-            </div>
-            <p className="font-serif text-lg font-medium text-foreground leading-relaxed">
-              {card.front}
-            </p>
+      <div onClick={() => setFlipped(f => !f)} className="cursor-pointer mb-5" style={{ perspective: "1000px", height: "210px" }}>
+        <div className="relative w-full h-full transition-transform duration-500" style={{ transformStyle: "preserve-3d", transform: flipped ? "rotateY(180deg)" : "rotateY(0)" }}>
+          <div className="absolute inset-0 bg-card border border-card-border rounded-2xl flex flex-col items-center justify-center p-5 text-center" style={{ backfaceVisibility: "hidden" }}>
+            <p className="text-[10px] font-bold text-primary uppercase tracking-wider mb-3">Question</p>
+            <p className="font-serif text-base font-medium leading-snug">{card.front}</p>
           </div>
-          <div
-            className="absolute inset-0 bg-primary/10 border border-primary/30 rounded-2xl flex flex-col items-center justify-center p-6 text-center"
-            style={{ backfaceVisibility: "hidden", transform: "rotateY(180deg)" }}
-          >
-            <div className="text-xs font-semibold text-primary uppercase tracking-wider mb-4">
-              Answer
-            </div>
-            <p className="text-foreground leading-relaxed">{card.back}</p>
+          <div className="absolute inset-0 bg-primary/10 border border-primary/30 rounded-2xl flex flex-col items-center justify-center p-5 text-center" style={{ backfaceVisibility: "hidden", transform: "rotateY(180deg)" }}>
+            <p className="text-[10px] font-bold text-primary uppercase tracking-wider mb-3">Answer</p>
+            <p className="text-sm leading-relaxed text-foreground">{card.back}</p>
           </div>
         </div>
       </div>
       <div className="flex gap-3">
-        <Button
-          variant="outline"
-          className="flex-1 h-12 rounded-xl"
-          onClick={() => {
-            setCurrent((c) => Math.max(0, c - 1));
-            setFlipped(false);
-          }}
-          disabled={current === 0}
-        >
-          <ChevronLeft size={18} />
-          Prev
+        <Button variant="outline" className="flex-1 h-11 rounded-xl" disabled={cur === 0}
+          onClick={() => { setCur(c => c - 1); setFlipped(false); }}>
+          <ChevronLeft size={16} /> Prev
         </Button>
-        <Button
-          className="flex-1 h-12 rounded-xl"
-          onClick={() => {
-            setCurrent((c) => Math.min(data.cards.length - 1, c + 1));
-            setFlipped(false);
-          }}
-          disabled={current === data.cards.length - 1}
-        >
-          Next
-          <ChevronRight size={18} />
+        <Button className="flex-1 h-11 rounded-xl" disabled={cur === data.cards.length - 1}
+          onClick={() => { setCur(c => c + 1); setFlipped(false); }}>
+          Next <ChevronRight size={16} />
         </Button>
       </div>
     </div>
   );
 }
 
+// ── Studio Tab ───────────────────────────────────────────────────────────────
+
 export default function StudioTab({ notebookId }: { notebookId: number }) {
   const queryClient = useQueryClient();
-  const [activeMode, setActiveMode] = useState<StudioMode>("summary");
-
-  const {
-    data: summary,
-    isLoading: summaryLoading,
-    refetch,
-    isFetching: summaryFetching,
-  } = useGetNotebookSummary(notebookId, {
-    query: {
-      enabled: !!notebookId,
-      queryKey: getGetNotebookSummaryQueryKey(notebookId),
-      retry: false,
-    },
-  });
+  const [mode, setMode] = useState<StudioMode>("summary");
+  const { data: summary, isLoading: summaryLoading, refetch, isFetching: summaryFetching } =
+    useGetNotebookSummary(notebookId, {
+      query: { enabled: !!notebookId, queryKey: getGetNotebookSummaryQueryKey(notebookId), retry: false },
+    });
 
   const [mindMap, setMindMap] = useState<MindMapData | null>(null);
   const [quiz, setQuiz] = useState<QuizData | null>(null);
@@ -298,31 +259,17 @@ export default function StudioTab({ notebookId }: { notebookId: number }) {
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState("");
 
-  const handleGenerateSummary = () => {
+  const handleGenSummary = () => {
     queryClient.invalidateQueries({ queryKey: getGetNotebookSummaryQueryKey(notebookId) });
     refetch();
   };
 
   const handleGenerate = async () => {
-    setGenerating(true);
-    setGenError("");
+    setGenerating(true); setGenError("");
     try {
-      if (activeMode === "mindmap") {
-        const data = await generateAI<MindMapData>(
-          `${BASE}/api/notebooks/${notebookId}/mindmap`
-        );
-        setMindMap(data);
-      } else if (activeMode === "quiz") {
-        const data = await generateAI<QuizData>(
-          `${BASE}/api/notebooks/${notebookId}/quiz`
-        );
-        setQuiz(data);
-      } else if (activeMode === "flashcards") {
-        const data = await generateAI<FlashCardData>(
-          `${BASE}/api/notebooks/${notebookId}/flashcards`
-        );
-        setFlashcards(data);
-      }
+      if (mode === "mindmap") setMindMap(await generateAI<MindMapData>(`${BASE}/api/notebooks/${notebookId}/mindmap`));
+      else if (mode === "quiz") setQuiz(await generateAI<QuizData>(`${BASE}/api/notebooks/${notebookId}/quiz`));
+      else if (mode === "flashcards") setFlashcards(await generateAI<FlashCardData>(`${BASE}/api/notebooks/${notebookId}/flashcards`));
     } catch (e: unknown) {
       setGenError(e instanceof Error ? e.message : "Generation failed");
     } finally {
@@ -330,202 +277,133 @@ export default function StudioTab({ notebookId }: { notebookId: number }) {
     }
   };
 
-  const modeTabs: { key: StudioMode; label: string; icon: React.ReactNode }[] = [
-    { key: "summary", label: "Summary", icon: <BookOpen size={14} /> },
-    { key: "mindmap", label: "Mind Map", icon: <Network size={14} /> },
-    { key: "quiz", label: "Quiz", icon: <HelpCircle size={14} /> },
-    { key: "flashcards", label: "Cards", icon: <Layers size={14} /> },
+  const tabs: { key: StudioMode; label: string; icon: React.ReactNode }[] = [
+    { key: "summary", label: "Summary", icon: <BookOpen size={13} /> },
+    { key: "mindmap", label: "Mind Map", icon: <Network size={13} /> },
+    { key: "quiz", label: "Quiz", icon: <HelpCircle size={13} /> },
+    { key: "flashcards", label: "Cards", icon: <Layers size={13} /> },
   ];
 
-  const renderGenButton = (label: string) => (
-    <div className="flex flex-col items-center justify-center h-full text-center p-6 min-h-[300px]">
+  const GenPrompt = ({ label }: { label: string }) => (
+    <div className="flex flex-col items-center justify-center text-center p-6 min-h-[280px]">
       {genError && (
-        <div className="mb-4 text-sm text-destructive bg-destructive/10 border border-destructive/20 rounded-xl px-4 py-3 w-full max-w-[280px]">
-          {genError}
-        </div>
+        <div className="mb-4 text-sm text-destructive bg-destructive/10 border border-destructive/20 rounded-xl px-4 py-3 w-full max-w-[280px]">{genError}</div>
       )}
-      <div className="w-16 h-16 rounded-full bg-accent/10 flex items-center justify-center mb-4 text-accent">
-        <Sparkles size={28} />
+      <div className="w-14 h-14 rounded-full bg-accent/10 flex items-center justify-center mb-4 text-accent">
+        <Sparkles size={26} />
       </div>
-      <h3 className="font-serif text-xl font-medium mb-2">{label}</h3>
-      <p className="text-muted-foreground text-sm max-w-[260px] mb-6">
-        Generate AI-powered content from your notebook sources.
-      </p>
-      <Button
-        onClick={handleGenerate}
-        disabled={generating}
-        className="rounded-full h-12 px-6"
-      >
-        {generating ? (
-          <Loader2 size={16} className="mr-2 animate-spin" />
-        ) : (
-          <Sparkles size={16} className="mr-2" />
-        )}
-        {generating ? "Generating..." : `Generate ${label}`}
+      <h3 className="font-serif text-lg font-medium mb-2">{label}</h3>
+      <p className="text-muted-foreground text-xs max-w-[240px] mb-5">AI-generated from your notebook sources.</p>
+      <Button onClick={handleGenerate} disabled={generating} className="rounded-full h-11 px-6">
+        {generating ? <Loader2 size={15} className="mr-2 animate-spin" /> : <Sparkles size={15} className="mr-2" />}
+        {generating ? "Generating…" : `Generate ${label}`}
       </Button>
     </div>
   );
 
   return (
     <div className="flex flex-col h-full">
+      {/* Sub-tab bar */}
       <div className="flex px-3 py-2 border-b border-border gap-1 shrink-0 bg-background">
-        {modeTabs.map(({ key, label, icon }) => (
-          <button
-            key={key}
-            onClick={() => { setActiveMode(key); setGenError(""); }}
-            className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium transition-all ${
-              activeMode === key
-                ? "bg-primary/15 text-primary"
-                : "text-muted-foreground hover:text-foreground hover:bg-muted"
-            }`}
-          >
-            {icon}
-            {label}
+        {tabs.map(({ key, label, icon }) => (
+          <button key={key} onClick={() => { setMode(key); setGenError(""); }}
+            className={`flex-1 flex items-center justify-center gap-1 py-2 rounded-lg text-xs font-medium transition-all ${
+              mode === key ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground hover:bg-muted"
+            }`}>
+            {icon}{label}
           </button>
         ))}
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        {activeMode === "summary" && (
-          <>
-            {summaryLoading || summaryFetching ? (
-              <div className="p-6 space-y-6">
-                <div className="space-y-2">
-                  <Skeleton className="h-6 w-32" />
-                  <Skeleton className="h-4 w-full" />
-                  <Skeleton className="h-4 w-[80%]" />
-                </div>
-                <div className="space-y-2 mt-8">
-                  <Skeleton className="h-6 w-24 mb-4" />
-                  <div className="flex gap-2 flex-wrap">
-                    {[1, 2, 3].map((i) => (
-                      <Skeleton key={i} className="h-8 w-20 rounded-full" />
+        {/* Summary */}
+        {mode === "summary" && (
+          (summaryLoading || summaryFetching) ? (
+            <div className="p-6 space-y-4">
+              <Skeleton className="h-5 w-28" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-4/5" />
+              <div className="flex gap-2 mt-6">{[1,2,3].map(i => <Skeleton key={i} className="h-7 w-18 rounded-full" />)}</div>
+            </div>
+          ) : !summary ? (
+            <div className="flex flex-col items-center justify-center text-center p-6 min-h-[280px]">
+              <div className="w-14 h-14 rounded-full bg-accent/10 flex items-center justify-center mb-4 text-accent"><Sparkles size={26} /></div>
+              <h3 className="font-serif text-lg font-medium mb-2">Notebook Studio</h3>
+              <p className="text-muted-foreground text-xs max-w-[240px] mb-5">Generate an AI summary from all your sources.</p>
+              <Button onClick={handleGenSummary} className="rounded-full h-11 px-6">
+                <Sparkles size={15} className="mr-2" /> Generate Overview
+              </Button>
+            </div>
+          ) : (
+            <div className="p-5 pb-20">
+              <div className="bg-card border border-card-border rounded-2xl p-5 mb-5">
+                <h3 className="font-serif text-base font-semibold mb-3 flex items-center gap-2">
+                  <BookOpen size={16} className="text-primary" /> Executive Summary
+                </h3>
+                <p className="text-muted-foreground leading-relaxed text-sm whitespace-pre-wrap">{summary.summary}</p>
+                <p className="text-[10px] text-muted-foreground/50 mt-3 pt-3 border-t border-border">
+                  Generated {format(new Date(summary.generatedAt), "MMM d, yyyy 'at' h:mm a")}
+                </p>
+              </div>
+              {summary.keyTopics && summary.keyTopics.length > 0 && (
+                <div className="mb-5">
+                  <h3 className="font-serif text-base font-semibold mb-3 flex items-center gap-2">
+                    <Sparkles size={16} className="text-primary" /> Key Topics
+                  </h3>
+                  <div className="flex flex-wrap gap-2">
+                    {summary.keyTopics.map((t, i) => (
+                      <span key={i} className="bg-muted text-foreground px-3 py-1.5 rounded-md text-xs font-medium border border-border/50">{t}</span>
                     ))}
                   </div>
                 </div>
-              </div>
-            ) : !summary ? (
-              <div className="flex flex-col items-center justify-center h-full text-center p-6 min-h-[300px]">
-                <div className="w-16 h-16 rounded-full bg-accent/10 flex items-center justify-center mb-4 text-accent">
-                  <Sparkles size={28} />
-                </div>
-                <h3 className="font-serif text-xl font-medium mb-2">Notebook Studio</h3>
-                <p className="text-muted-foreground text-sm max-w-[260px] mb-6">
-                  Generate an AI summary and extract key topics from all your sources.
-                </p>
-                <Button onClick={handleGenerateSummary} className="rounded-full h-12 px-6">
-                  <Sparkles size={16} className="mr-2" />
-                  Generate Overview
+              )}
+              <div className="flex justify-center mt-6">
+                <Button variant="outline" onClick={handleGenSummary} className="rounded-full bg-background">
+                  <Sparkles size={14} className="mr-2 text-primary" /> Regenerate
                 </Button>
               </div>
-            ) : (
-              <div className="p-6 pb-20">
-                <div className="bg-card border border-card-border rounded-2xl p-6 shadow-sm mb-6">
-                  <h3 className="font-serif text-lg font-medium mb-4 flex items-center gap-2">
-                    <BookOpen size={18} className="text-primary" />
-                    Executive Summary
-                  </h3>
-                  <p className="text-muted-foreground leading-relaxed text-[15px] whitespace-pre-wrap">
-                    {summary.summary}
-                  </p>
-                  <p className="text-xs text-muted-foreground/60 mt-4 pt-4 border-t border-border">
-                    Generated {format(new Date(summary.generatedAt), "MMM d, yyyy 'at' h:mm a")}
-                  </p>
-                </div>
-                {summary.keyTopics && summary.keyTopics.length > 0 && (
-                  <div className="mb-6">
-                    <h3 className="font-serif text-lg font-medium mb-4 flex items-center gap-2">
-                      <Sparkles size={18} className="text-primary" />
-                      Key Topics
-                    </h3>
-                    <div className="flex flex-wrap gap-2">
-                      {summary.keyTopics.map((topic, i) => (
-                        <div
-                          key={i}
-                          className="bg-muted text-foreground px-3 py-1.5 rounded-md text-sm font-medium border border-border/50"
-                        >
-                          {topic}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                <div className="flex justify-center mt-8">
-                  <Button
-                    variant="outline"
-                    onClick={handleGenerateSummary}
-                    className="rounded-full bg-background"
-                  >
-                    <Sparkles size={16} className="mr-2 text-primary" />
-                    Regenerate
-                  </Button>
-                </div>
-              </div>
-            )}
-          </>
+            </div>
+          )
         )}
 
-        {activeMode === "mindmap" && (
-          <>
-            {!mindMap ? (
-              renderGenButton("Mind Map")
-            ) : (
-              <div>
-                <MindMap data={mindMap} />
-                <div className="flex justify-center pb-8">
-                  <Button
-                    variant="outline"
-                    onClick={() => setMindMap(null)}
-                    className="rounded-full"
-                  >
-                    <RotateCcw size={14} className="mr-2" /> Regenerate
-                  </Button>
-                </div>
+        {/* Mind Map */}
+        {mode === "mindmap" && (
+          !mindMap ? <GenPrompt label="Mind Map" /> : (
+            <div className="p-4 pb-20">
+              <MindMapSVG data={mindMap} />
+              <div className="flex justify-center mt-5">
+                <Button variant="outline" onClick={() => setMindMap(null)} className="rounded-full">
+                  <RotateCcw size={13} className="mr-2" /> Regenerate
+                </Button>
               </div>
-            )}
-          </>
+            </div>
+          )
         )}
 
-        {activeMode === "quiz" && (
-          <>
-            {!quiz ? (
-              renderGenButton("Quiz")
-            ) : (
-              <div>
-                <Quiz data={quiz} />
-                <div className="flex justify-center pb-8">
-                  <Button
-                    variant="outline"
-                    onClick={() => setQuiz(null)}
-                    className="rounded-full"
-                  >
-                    <RotateCcw size={14} className="mr-2" /> New Quiz
-                  </Button>
-                </div>
+        {/* Quiz */}
+        {mode === "quiz" && (
+          !quiz ? <GenPrompt label="Quiz" /> : (
+            <div>
+              <Quiz data={quiz} />
+              <div className="flex justify-center -mt-12 pb-8">
+                <Button variant="outline" onClick={() => setQuiz(null)} className="rounded-full">
+                  <RotateCcw size={13} className="mr-2" /> New Quiz
+                </Button>
               </div>
-            )}
-          </>
+            </div>
+          )
         )}
 
-        {activeMode === "flashcards" && (
-          <>
-            {!flashcards ? (
-              renderGenButton("Flashcards")
-            ) : (
-              <div>
-                <Flashcards data={flashcards} />
-                <div className="flex justify-center pb-8 mt-4">
-                  <Button
-                    variant="outline"
-                    onClick={() => setFlashcards(null)}
-                    className="rounded-full"
-                  >
-                    <RotateCcw size={14} className="mr-2" /> New Set
-                  </Button>
-                </div>
+        {/* Flashcards */}
+        {mode === "flashcards" && (
+          !flashcards ? <GenPrompt label="Flashcards" /> : (
+            <div>
+              <Flashcards data={flashcards} />
+              <div className="flex justify-center -mt-12 pb-8">
+                <Button variant="outline" onClick={() => setFlashcards(null)} className="rounded-full">
+                  <RotateCcw size={13} className="mr-2" /> New Set
+                </Button>
               </div>
-            )}
-          </>
+            </div>
+          )
         )}
       </div>
     </div>

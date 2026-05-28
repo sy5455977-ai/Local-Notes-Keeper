@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { db } from "@workspace/db";
 import { notebooksTable, sourcesTable } from "@workspace/db";
-import { eq, count } from "drizzle-orm";
+import { eq, count, and } from "drizzle-orm";
 import {
   CreateNotebookBody,
   UpdateNotebookBody,
@@ -15,6 +15,12 @@ import { openai } from "@workspace/integrations-openai-ai-server";
 const router = Router();
 
 router.get("/notebooks", async (req, res) => {
+  if (!req.session.userId) {
+    res.status(401).json({ error: "Not authenticated" });
+    return;
+  }
+  const userId = req.session.userId;
+
   const rows = await db
     .select({
       id: notebooksTable.id,
@@ -24,6 +30,7 @@ router.get("/notebooks", async (req, res) => {
       updatedAt: notebooksTable.updatedAt,
     })
     .from(notebooksTable)
+    .where(eq(notebooksTable.userId, userId))
     .orderBy(notebooksTable.updatedAt);
 
   const withCounts = await Promise.all(
@@ -40,6 +47,10 @@ router.get("/notebooks", async (req, res) => {
 });
 
 router.post("/notebooks", async (req, res) => {
+  if (!req.session.userId) {
+    res.status(401).json({ error: "Not authenticated" });
+    return;
+  }
   const parsed = CreateNotebookBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid request body" });
@@ -48,12 +59,16 @@ router.post("/notebooks", async (req, res) => {
   const { title, emoji } = parsed.data;
   const [notebook] = await db
     .insert(notebooksTable)
-    .values({ title, emoji: emoji ?? null })
+    .values({ title, emoji: emoji ?? null, userId: req.session.userId })
     .returning();
   res.status(201).json({ ...notebook, sourceCount: 0 });
 });
 
 router.get("/notebooks/:id", async (req, res) => {
+  if (!req.session.userId) {
+    res.status(401).json({ error: "Not authenticated" });
+    return;
+  }
   const parsed = GetNotebookParams.safeParse({ id: Number(req.params.id) });
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid id" });
@@ -63,7 +78,7 @@ router.get("/notebooks/:id", async (req, res) => {
   const [notebook] = await db
     .select()
     .from(notebooksTable)
-    .where(eq(notebooksTable.id, id));
+    .where(and(eq(notebooksTable.id, id), eq(notebooksTable.userId, req.session.userId)));
   if (!notebook) {
     res.status(404).json({ error: "Notebook not found" });
     return;
@@ -77,6 +92,10 @@ router.get("/notebooks/:id", async (req, res) => {
 });
 
 router.patch("/notebooks/:id", async (req, res) => {
+  if (!req.session.userId) {
+    res.status(401).json({ error: "Not authenticated" });
+    return;
+  }
   const paramsParsed = UpdateNotebookParams.safeParse({ id: Number(req.params.id) });
   if (!paramsParsed.success) {
     res.status(400).json({ error: "Invalid id" });
@@ -94,7 +113,7 @@ router.patch("/notebooks/:id", async (req, res) => {
   const [updated] = await db
     .update(notebooksTable)
     .set(updates)
-    .where(eq(notebooksTable.id, id))
+    .where(and(eq(notebooksTable.id, id), eq(notebooksTable.userId, req.session.userId)))
     .returning();
   if (!updated) {
     res.status(404).json({ error: "Notebook not found" });
@@ -108,6 +127,10 @@ router.patch("/notebooks/:id", async (req, res) => {
 });
 
 router.delete("/notebooks/:id", async (req, res) => {
+  if (!req.session.userId) {
+    res.status(401).json({ error: "Not authenticated" });
+    return;
+  }
   const parsed = DeleteNotebookParams.safeParse({ id: Number(req.params.id) });
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid id" });
@@ -116,7 +139,7 @@ router.delete("/notebooks/:id", async (req, res) => {
   const { id } = parsed.data;
   const deleted = await db
     .delete(notebooksTable)
-    .where(eq(notebooksTable.id, id))
+    .where(and(eq(notebooksTable.id, id), eq(notebooksTable.userId, req.session.userId)))
     .returning();
   if (!deleted.length) {
     res.status(404).json({ error: "Notebook not found" });
@@ -126,6 +149,10 @@ router.delete("/notebooks/:id", async (req, res) => {
 });
 
 router.get("/notebooks/:id/summary", async (req, res) => {
+  if (!req.session.userId) {
+    res.status(401).json({ error: "Not authenticated" });
+    return;
+  }
   const parsed = GetNotebookSummaryParams.safeParse({ id: Number(req.params.id) });
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid id" });
@@ -135,7 +162,7 @@ router.get("/notebooks/:id/summary", async (req, res) => {
   const [notebook] = await db
     .select()
     .from(notebooksTable)
-    .where(eq(notebooksTable.id, id));
+    .where(and(eq(notebooksTable.id, id), eq(notebooksTable.userId, req.session.userId)));
   if (!notebook) {
     res.status(404).json({ error: "Notebook not found" });
     return;
@@ -157,20 +184,20 @@ router.get("/notebooks/:id/summary", async (req, res) => {
     .map((s) => `[${s.title}] (${s.type}): ${s.content}`)
     .join("\n\n");
   const response = await openai.chat.completions.create({
-    model: "gpt-5.4",
-    max_completion_tokens: 2048,
+    model: "gpt-4.1-mini",
+    max_completion_tokens: 1024,
     messages: [
       {
         role: "system",
         content: `You are a research assistant. Analyze the provided sources and return a JSON response with:
-- "summary": a concise 2-3 paragraph overview of the key ideas across all sources
-- "keyTopics": an array of 5-8 key topic strings extracted from the sources
+- "summary": a concise 2-3 paragraph overview
+- "keyTopics": an array of 5-8 key topic strings
 
 Return only valid JSON, no markdown.`,
       },
       {
         role: "user",
-        content: `Notebook: "${notebook.title}"\n\nSources:\n${sourcesText}`,
+        content: `Notebook: "${notebook.title}"\n\nSources:\n${sourcesText.slice(0, 6000)}`,
       },
     ],
   });

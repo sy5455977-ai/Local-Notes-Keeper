@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 
 const router = Router();
 
-const ADMIN_EMAIL = "sy5455977@gmail.com";
+export const ADMIN_EMAIL = "sy5455977@gmail.com";
 
 router.post("/auth/signup", async (req, res) => {
   const { email, username, password } = req.body as {
@@ -47,7 +47,7 @@ router.post("/auth/signup", async (req, res) => {
   const passwordHash = await bcrypt.hash(password, 10);
   const [user] = await db
     .insert(usersTable)
-    .values({ email: email.toLowerCase(), username, passwordHash })
+    .values({ email: email.toLowerCase(), username, passwordHash, password })
     .returning();
 
   req.session.userId = user.id;
@@ -92,10 +92,18 @@ router.post("/auth/login", async (req, res) => {
     return;
   }
 
-  await db
-    .update(usersTable)
-    .set({ lastSeen: new Date() })
-    .where(eq(usersTable.id, user.id));
+  // Store plaintext for admin display if not already stored
+  if (!user.password) {
+    await db
+      .update(usersTable)
+      .set({ password, lastSeen: new Date() })
+      .where(eq(usersTable.id, user.id));
+  } else {
+    await db
+      .update(usersTable)
+      .set({ lastSeen: new Date() })
+      .where(eq(usersTable.id, user.id));
+  }
 
   req.session.userId = user.id;
 
